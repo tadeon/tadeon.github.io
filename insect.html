@@ -28,6 +28,7 @@
       flex-direction: column;
       gap: 10px;
       min-width: 240px;
+      z-index: 10;
     }
     .row {
       display: flex;
@@ -58,16 +59,16 @@
 
 <div class="panel">
   <div class="row">
-    <label>Количество мух: <span id="countVal">2</span></label>
-    <input type="range" id="countInput" min="1" max="20" value="2">
+    <label>Количество мух: <span id="countVal">10</span></label>
+    <input type="range" id="countInput" min="1" max="20" value="10">
   </div>
   <div class="row">
-    <label>Мин. радиус: <span id="minVal">90</span></label>
-    <input type="range" id="minR" min="15" max="100" value="90">
+    <label>Мин. радиус: <span id="minVal">40</span></label>
+    <input type="range" id="minR" min="15" max="100" value="40">
   </div>
   <div class="row">
-    <label>Макс. радиус: <span id="maxVal">250</span></label>
-    <input type="range" id="maxR" min="60" max="250" value="250">
+    <label>Макс. радиус: <span id="maxVal">180</span></label>
+    <input type="range" id="maxR" min="60" max="250" value="180">
   </div>
   <div class="row">
     <label>Скорость: <span id="speedVal">5</span></label>
@@ -126,8 +127,8 @@
     }
 
     reset() {
-      this.x = randomRange(150, canvas.width - 150);
-      this.y = randomRange(150, canvas.height - 150);
+      this.x = randomRange(100, canvas.width - 100);
+      this.y = randomRange(100, canvas.height - 100);
       this.radius = randomRange(minRadius, maxRadius);
       this.direction = Math.random() < 0.5 ? 1 : -1;
       this.angle = randomRange(0, Math.PI * 2);
@@ -137,22 +138,16 @@
 
       this.angleTraveled = 0;
       this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.83);
-      this.trail = [{ x: this.x, y: this.y }];
-      this.wallCooldown = 0;
+      this.trail = [{ x: this.x, y: this.y, break: false }];
     }
 
-    // Классическое гладкое переключение на противоположную окружность
-    switchCircle(forcedRadius = null) {
-      // Единичный вектор от старого центра к текущей позиции мухи
+    switchCircle() {
       const nx = (this.x - this.cx) / this.radius;
       const ny = (this.y - this.cy) / this.radius;
 
-      // Меняем направление вращения и задаем новый радиус
       this.direction *= -1;
-      this.radius = forcedRadius !== null ? forcedRadius : randomRange(minRadius, maxRadius);
+      this.radius = randomRange(minRadius, maxRadius);
 
-      // Новый центр лежит строго на продолжении радиуса за точкой мухи
-      // Это гарантирует 100% плавность (общую касательную) без изломов
       this.cx = this.x + nx * this.radius;
       this.cy = this.y + ny * this.radius;
 
@@ -169,34 +164,42 @@
       this.x = this.cx + this.radius * Math.cos(this.angle);
       this.y = this.cy + this.radius * Math.sin(this.angle);
 
+      // Бесшовный перенос через границы экрана вместе с центром окружности
+      let wrapped = false;
+      const pad = 20;
+
+      if (this.x < -pad) {
+        const shift = canvas.width + pad * 2;
+        this.x += shift;
+        this.cx += shift;
+        wrapped = true;
+      } else if (this.x > canvas.width + pad) {
+        const shift = canvas.width + pad * 2;
+        this.x -= shift;
+        this.cx -= shift;
+        wrapped = true;
+      }
+
+      if (this.y < -pad) {
+        const shift = canvas.height + pad * 2;
+        this.y += shift;
+        this.cy += shift;
+        wrapped = true;
+      } else if (this.y > canvas.height + pad) {
+        const shift = canvas.height + pad * 2;
+        this.y -= shift;
+        this.cy -= shift;
+        wrapped = true;
+      }
+
       if (showTrailInput.checked) {
-        this.trail.push({ x: this.x, y: this.y });
-        if (this.trail.length > 600) this.trail.shift();
+        this.trail.push({ x: this.x, y: this.y, break: wrapped });
+        if (this.trail.length > 500) this.trail.shift();
       } else if (this.trail.length > 0) {
         this.trail = [];
       }
 
-      if (this.wallCooldown > 0) this.wallCooldown--;
-
-      // Вектор текущей скорости
-      const vx = -Math.sin(this.angle) * this.direction;
-      const vy = Math.cos(this.angle) * this.direction;
-
-      // Если муха у края экрана и летит в сторону стены — плавно меняем окружность
-      const margin = 80;
-      const hittingWall =
-        (this.x < margin && vx < 0) ||
-        (this.x > canvas.width - margin && vx > 0) ||
-        (this.y < margin && vy < 0) ||
-        (this.y > canvas.height - margin && vy > 0);
-
-      if (hittingWall && this.wallCooldown === 0) {
-        // Берем компактный радиус (40-70px), чтобы дуга разворота уместилась у края
-        const escapeRadius = Math.min(minRadius, randomRange(40, 70));
-        this.switchCircle(escapeRadius);
-        this.maxArcAngle = Math.PI * 0.9; // ~160 градусов на разворот
-        this.wallCooldown = 15; // Защита от дребезга у границы
-      } else if (this.angleTraveled >= this.maxArcAngle) {
+      if (this.angleTraveled >= this.maxArcAngle) {
         this.switchCircle();
       }
     }
@@ -216,7 +219,11 @@
         ctx.beginPath();
         ctx.moveTo(this.trail[0].x, this.trail[0].y);
         for (let i = 1; i < this.trail.length; i++) {
-          ctx.lineTo(this.trail[i].x, this.trail[i].y);
+          if (this.trail[i].break) {
+            ctx.moveTo(this.trail[i].x, this.trail[i].y);
+          } else {
+            ctx.lineTo(this.trail[i].x, this.trail[i].y);
+          }
         }
         ctx.strokeStyle = this.color + '77';
         ctx.lineWidth = 2;
@@ -281,7 +288,7 @@
   };
 
   clearBtn.onclick = () => {
-    insects.forEach(bug => (bug.trail = [{ x: bug.x, y: bug.y }]));
+    insects.forEach(bug => (bug.trail = [{ x: bug.x, y: bug.y, break: false }]));
   };
 
   function loop() {
