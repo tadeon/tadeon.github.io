@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Симулятор алгоритмов полета насекомых</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: #11161d;
+      color: #e0e6ed;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      display: block;
+    }
+    .panel {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      background: rgba(20, 26, 35, 0.9);
+      padding: 14px 18px;
+      border-radius: 10px;
+      border: 1px solid #2d3748;
+      backdrop-filter: blur(4px);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 265px;
+      z-index: 10;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    select {
+      background: #1a202c;
+      color: #f6e05e;
+      border: 1px solid #4a5568;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 13px;
+      width: 100%;
+      cursor: pointer;
+    }
+    input[type="range"] {
+      width: 110px;
+      accent-color: #f6e05e;
+    }
+    button {
+      background: #2b6cb0;
+      color: white;
+      border: none;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      margin-top: 2px;
+    }
+    button:hover {
+      background: #3182ce;
+    }
+    .desc {
+      font-size: 11.5px;
+      color: #a0aec0;
+      line-height: 1.35;
+      background: rgba(0, 0, 0, 0.25);
+      padding: 7px 9px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="panel">
+  <div>
+    <select id="algoSelect">
+      <option value="dubins">1. Ваш метод (Дуги Дубинса)</option>
+      <option value="reynolds">2. Блуждание Рейнольдса</option>
+      <option value="perlin">3. Плавные волны (Шум)</option>
+      <option value="levy">4. Полет Леви (броски)</option>
+      <option value="ou">5. Орнштейн — Уленбек (комар)</option>
+      <option value="curl">6. Вихревое поле (рой)</option>
+    </select>
+  </div>
+  <div class="desc" id="algoDesc">
+    Сопряженные дуги окружностей случайного радиуса с зеркальной сменой направления.
+  </div>
+
+  <div class="row">
+    <label>Количество мух: <span id="countVal">10</span></label>
+    <input type="range" id="countInput" min="1" max="20" value="10">
+  </div>
+  <div class="row" id="minRRow">
+    <label>Мин. радиус: <span id="minVal">40</span></label>
+    <input type="range" id="minR" min="15" max="100" value="40">
+  </div>
+  <div class="row" id="maxRRow">
+    <label>Макс. радиус: <span id="maxVal">180</span></label>
+    <input type="range" id="maxR" min="60" max="250" value="180">
+  </div>
+  <div class="row">
+    <label>Скорость: <span id="speedVal">5</span></label>
+    <input type="range" id="speed" min="1" max="10" step="0.5" value="5">
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="showTrail" checked> Показывать след</label>
+  </div>
+  <div class="row" id="circlesRow">
+    <label><input type="checkbox" id="showCircles"> Показывать окружности</label>
+  </div>
+  <button id="clearBtn">Очистить следы</button>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  const algoSelect = document.getElementById('algoSelect');
+  const algoDesc = document.getElementById('algoDesc');
+  const countInput = document.getElementById('countInput');
+  const minRInput = document.getElementById('minR');
+  const maxRInput = document.getElementById('maxR');
+  const speedInput = document.getElementById('speed');
+  const showTrailInput = document.getElementById('showTrail');
+  const showCirclesInput = document.getElementById('showCircles');
+  const clearBtn = document.getElementById('clearBtn');
+
+  const DESCRIPTIONS = {
+    dubins: 'Сопряженные дуги окружностей случайного радиуса с зеркальной сменой направления.',
+    reynolds: 'Классика геймдева: перед мухой проецируется круг, по которому случайно бегает точка-цель.',
+    perlin: 'Непрерывные плавные волны на базе многослойного шума, напоминающие полет бабочки.',
+    levy: 'Биологический поиск: мелкое кружение на месте чередуется с длинными прямыми бросками.',
+    ou: 'Физика инерции и случайных импульсов: резкие смены курса и рывки, как у комара.',
+    curl: 'Движение вдоль невидимых вихревых потоков (Curl Noise) с легким индивидуальным отклонением.'
+  };
+
+  function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let minRadius = Number(minRInput.value);
+  let maxRadius = Number(maxRInput.value);
+  let speed = Number(speedInput.value);
+  let currentAlgo = algoSelect.value;
+
+  const COLORS = [
+    '#f6e05e', '#63b3ed', '#fc8181', '#68d391', '#f6ad55',
+    '#b794f4', '#4fd1c5', '#f687b3', '#9ae6b4', '#fbd38d',
+    '#90cdf4', '#feb2b2', '#d6bcfa', '#81e6d9', '#fbb6ce',
+    '#c6f6d5', '#bee3f8', '#fed7d7', '#e9d8fd', '#b2f5ea'
+  ];
+
+  function randomRange(min, max) {
+    return Math.random() * (max - min) + min;
+  }
+
+  function smoothNoise(t, seed) {
+    return (
+      Math.sin(t * 0.7 + seed) * 0.5 +
+      Math.sin(t * 1.6 + seed * 1.7) * 0.3 +
+      Math.sin(t * 3.1 + seed * 2.3) * 0.2
+    );
+  }
+
+  function flowPotential(x, y, time) {
+    const scale = 0.003;
+    return (
+      Math.sin(x * scale + time * 0.3) * Math.cos(y * scale - time * 0.2) +
+      0.5 * Math.sin((x + y) * scale * 1.5 + time * 0.4)
+    );
+  }
+
+  class Insect {
+    constructor(index) {
+      this.color = COLORS[index % COLORS.length];
+      this.seed = Math.random() * 100;
+      this.wingOffset = Math.random() * 10;
+      this.reset();
+    }
+
+    reset() {
+      this.x = randomRange(100, canvas.width - 100);
+      this.y = randomRange(100, canvas.height - 100);
+      this.heading = randomRange(0, Math.PI * 2);
+
+      this.radius = randomRange(minRadius, maxRadius);
+      this.direction = Math.random() < 0.5 ? 1 : -1;
+      this.arcAngle = this.heading - (this.direction === 1 ? Math.PI / 2 : -Math.PI / 2);
+      this.cx = this.x - this.radius * Math.cos(this.arcAngle);
+      this.cy = this.y - this.radius * Math.sin(this.arcAngle);
+      this.angleTraveled = 0;
+      this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.83);
+
+      this.wanderAngle = 0;
+      this.levyStepsLeft = 0;
+      this.angularVel = 0;
+      this.speedMult = 1;
+
+      this.time = Math.random() * 100;
+      this.trail = [{ x: this.x, y: this.y, break: false }];
+    }
+
+    syncDubinsFromHeading() {
+      this.radius = randomRange(minRadius, maxRadius);
+      this.arcAngle = this.heading - (this.direction === 1 ? Math.PI / 2 : -Math.PI / 2);
+      this.cx = this.x - this.radius * Math.cos(this.arcAngle);
+      this.cy = this.y - this.radius * Math.sin(this.arcAngle);
+      this.angleTraveled = 0;
+      this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.83);
+    }
+
+    switchCircle() {
+      const nx = (this.x - this.cx) / this.radius;
+      const ny = (this.y - this.cy) / this.radius;
+
+      this.direction *= -1;
+      this.radius = randomRange(minRadius, maxRadius);
+
+      this.cx = this.x + nx * this.radius;
+      this.cy = this.y + ny * this.radius;
+
+      this.arcAngle = Math.atan2(this.y - this.cy, this.x - this.cx);
+      this.angleTraveled = 0;
+      this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.83);
+    }
+
+    update(globalTime) {
+      this.time += 0.02 * (speed / 5);
+
+      if (currentAlgo === 'dubins') {
+        const stepAngle = speed / this.radius;
+        this.arcAngle += stepAngle * this.direction;
+        this.angleTraveled += stepAngle;
+
+        this.x = this.cx + this.radius * Math.cos(this.arcAngle);
+        this.y = this.cy + this.radius * Math.sin(this.arcAngle);
+        this.heading = this.arcAngle + (this.direction === 1 ? Math.PI / 2 : -Math.PI / 2);
+
+        if (this.angleTraveled >= this.maxArcAngle) {
+          this.switchCircle();
+        }
+      } else if (currentAlgo === 'reynolds') {
+        this.wanderAngle += randomRange(-0.45, 0.45);
+        const circleDist = 45;
+        const circleRadius = 22;
+
+        const targetX = Math.cos(this.heading) * circleDist + Math.cos(this.heading + this.wanderAngle) * circleRadius;
+        const targetY = Math.sin(this.heading) * circleDist + Math.sin(this.heading + this.wanderAngle) * circleRadius;
+        const desiredHeading = Math.atan2(targetY, targetX);
+
+        let diff = desiredHeading - this.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+
+        this.heading += diff * 0.12 * (speed / 5);
+        this.x += Math.cos(this.heading) * speed;
+        this.y += Math.sin(this.heading) * speed;
+      } else if (currentAlgo === 'perlin') {
+        const n = smoothNoise(this.time * 1.4, this.seed);
+        this.heading += n * 0.06 * (speed / 5);
+        this.x += Math.cos(this.heading) * speed;
+        this.y += Math.sin(this.heading) * speed;
+      } else if (currentAlgo === 'levy') {
+        if (this.levyStepsLeft <= 0) {
+          this.heading = randomRange(0, Math.PI * 2);
+          const isLongJump = Math.random() < 0.15;
+          const dist = isLongJump ? randomRange(180, 420) : randomRange(12, 45);
+          this.levyStepsLeft = Math.max(1, Math.floor(dist / speed));
+        }
+        this.levyStepsLeft--;
+        this.x += Math.cos(this.heading) * speed;
+        this.y += Math.sin(this.heading) * speed;
+      } else if (currentAlgo === 'ou') {
+        const theta = 0.08;
+        const sigma = 0.09;
+        this.angularVel += -theta * this.angularVel + sigma * randomRange(-1, 1);
+
+        if (Math.random() < 0.03) {
+          this.angularVel += randomRange(-0.35, 0.35);
+          this.speedMult = randomRange(0.6, 1.5);
+        }
+        this.speedMult += (1 - this.speedMult) * 0.05;
+
+        this.heading += this.angularVel * (speed / 5);
+        this.x += Math.cos(this.heading) * speed * this.speedMult;
+        this.y += Math.sin(this.heading) * speed * this.speedMult;
+      } else if (currentAlgo === 'curl') {
+        const eps = 1.0;
+        const p1 = flowPotential(this.x, this.y + eps, globalTime);
+        const p2 = flowPotential(this.x, this.y - eps, globalTime);
+        const p3 = flowPotential(this.x + eps, this.y, globalTime);
+        const p4 = flowPotential(this.x - eps, this.y, globalTime);
+
+        const vx = (p1 - p2) / (2 * eps);
+        const vy = -(p3 - p4) / (2 * eps);
+
+        const flowAngle = Math.atan2(vy, vx) + Math.sin(this.time + this.seed) * 0.35;
+        let diff = flowAngle - this.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+
+        this.heading += diff * 0.15;
+        this.x += Math.cos(this.heading) * speed;
+        this.y += Math.sin(this.heading) * speed;
+      }
+
+      let wrapped = false;
+      const pad = 20;
+
+      if (this.x < -pad) {
+        const shift = canvas.width + pad * 2;
+        this.x += shift;
+        this.cx += shift;
+        wrapped = true;
+      } else if (this.x > canvas.width + pad) {
+        const shift = canvas.width + pad * 2;
+        this.x -= shift;
+        this.cx -= shift;
+        wrapped = true;
+      }
+
+      if (this.y < -pad) {
+        const shift = canvas.height + pad * 2;
+        this.y += shift;
+        this.cy += shift;
+        wrapped = true;
+      } else if (this.y > canvas.height + pad) {
+        const shift = canvas.height + pad * 2;
+        this.y -= shift;
+        this.cy -= shift;
+        wrapped = true;
+      }
+
+      if (showTrailInput.checked) {
+        this.trail.push({ x: this.x, y: this.y, break: wrapped });
+        if (this.trail.length > 500) this.trail.shift();
+      } else if (this.trail.length > 0) {
+        this.trail = [];
+      }
+    }
+
+    draw() {
+      if (showCirclesInput.checked && currentAlgo === 'dubins') {
+        ctx.beginPath();
+        ctx.arc(this.cx, this.cy, this.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = this.color + '33';
+        ctx.setLineDash([5, 5]);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (showTrailInput.checked && this.trail.length > 1) {
+        ctx.beginPath();
+        ctx.moveTo(this.trail[0].x, this.trail[0].y);
+        for (let i = 1; i < this.trail.length; i++) {
+          if (this.trail[i].break) {
+            ctx.moveTo(this.trail[i].x, this.trail[i].y);
+          } else {
+            ctx.lineTo(this.trail[i].x, this.trail[i].y);
+          }
+        }
+        ctx.strokeStyle = this.color + '77';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.heading);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+      const wingFlutter = Math.sin(Date.now() * 0.09 + this.wingOffset) * 3;
+      ctx.beginPath();
+      ctx.ellipse(-2, -6 - wingFlutter, 4, 8, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(-2, 6 + wingFlutter, 4, 8, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = this.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 8, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  let insects = [];
+
+  function syncInsectCount(targetCount) {
+    while (insects.length < targetCount) {
+      insects.push(new Insect(insects.length));
+    }
+    while (insects.length > targetCount) {
+      insects.pop();
+    }
+  }
+
+  syncInsectCount(Number(countInput.value));
+
+  algoSelect.onchange = () => {
+    currentAlgo = algoSelect.value;
+    algoDesc.textContent = DESCRIPTIONS[currentAlgo];
+
+    const isDubins = currentAlgo === 'dubins';
+    document.getElementById('minRRow').style.display = isDubins ? 'flex' : 'none';
+    document.getElementById('maxRRow').style.display = isDubins ? 'flex' : 'none';
+    document.getElementById('circlesRow').style.display = isDubins ? 'flex' : 'none';
+
+    if (isDubins) {
+      insects.forEach(bug => bug.syncDubinsFromHeading());
+    }
+  };
+
+  countInput.oninput = () => {
+    const val = Number(countInput.value);
+    document.getElementById('countVal').textContent = val;
+    syncInsectCount(val);
+  };
+
+  minRInput.oninput = () => {
+    minRadius = Math.min(Number(minRInput.value), maxRadius);
+    minRInput.value = minRadius;
+    document.getElementById('minVal').textContent = minRadius;
+  };
+
+  maxRInput.oninput = () => {
+    maxRadius = Math.max(Number(maxRInput.value), minRadius);
+    maxRInput.value = maxRadius;
+    document.getElementById('maxVal').textContent = maxRadius;
+  };
+
+  speedInput.oninput = () => {
+    speed = Number(speedInput.value);
+    document.getElementById('speedVal').textContent = speed;
+  };
+
+  clearBtn.onclick = () => {
+    insects.forEach(bug => (bug.trail = [{ x: bug.x, y: bug.y, break: false }]));
+  };
+
+  let globalTime = 0;
+  function loop() {
+    globalTime += 0.015;
+    ctx.fillStyle = '#11161d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (const bug of insects) {
+      bug.update(globalTime);
+      bug.draw();
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  loop();
+</script>
+</body>
+</html>
