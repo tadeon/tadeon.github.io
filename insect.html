@@ -138,28 +138,27 @@
       this.angleTraveled = 0;
       this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.83);
       this.trail = [{ x: this.x, y: this.y }];
+      this.wallCooldown = 0;
     }
 
-    // Плавное сопряжение окружностей с сохранением касательной (без изломов)
-    switchCircle(forcedRadius = null, forcedDirection = null) {
-      // Вектор текущей скорости (касательная)
-      const vx = -Math.sin(this.angle) * this.direction;
-      const vy = Math.cos(this.angle) * this.direction;
+    // Классическое гладкое переключение на противоположную окружность
+    switchCircle(forcedRadius = null) {
+      // Единичный вектор от старого центра к текущей позиции мухи
+      const nx = (this.x - this.cx) / this.radius;
+      const ny = (this.y - this.cy) / this.radius;
 
-      this.direction = forcedDirection !== null ? forcedDirection : -this.direction;
+      // Меняем направление вращения и задаем новый радиус
+      this.direction *= -1;
       this.radius = forcedRadius !== null ? forcedRadius : randomRange(minRadius, maxRadius);
 
-      // Новый центр строится строго перпендикулярно вектору скорости
-      // Это гарантирует идеальную плавность линии при любом развороте
-      const nx = -vy * this.direction;
-      const ny = vx * this.direction;
-
-      this.cx = this.x - nx * this.radius;
-      this.cy = this.y - ny * this.radius;
+      // Новый центр лежит строго на продолжении радиуса за точкой мухи
+      // Это гарантирует 100% плавность (общую касательную) без изломов
+      this.cx = this.x + nx * this.radius;
+      this.cy = this.y + ny * this.radius;
 
       this.angle = Math.atan2(this.y - this.cy, this.x - this.cx);
       this.angleTraveled = 0;
-      this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.5);
+      this.maxArcAngle = randomRange(Math.PI * 0.25, Math.PI * 1.83);
     }
 
     update() {
@@ -177,35 +176,26 @@
         this.trail = [];
       }
 
-      // Текущий вектор движения
+      if (this.wallCooldown > 0) this.wallCooldown--;
+
+      // Вектор текущей скорости
       const vx = -Math.sin(this.angle) * this.direction;
       const vy = Math.cos(this.angle) * this.direction;
 
-      // Проверяем расстояние до границ с запасом под радиус разворота
-      const margin = Math.min(minRadius * 1.2, 110);
-      const nearLeft = this.x < margin && vx < 0;
-      const nearRight = this.x > canvas.width - margin && vx > 0;
-      const nearTop = this.y < margin && vy < 0;
-      const nearBottom = this.y > canvas.height - margin && vy > 0;
+      // Если муха у края экрана и летит в сторону стены — плавно меняем окружность
+      const margin = 80;
+      const hittingWall =
+        (this.x < margin && vx < 0) ||
+        (this.x > canvas.width - margin && vx > 0) ||
+        (this.y < margin && vy < 0) ||
+        (this.y > canvas.height - margin && vy > 0);
 
-      if (nearLeft || nearRight || nearTop || nearBottom) {
-        // Определяем, в какую сторону (по часовой или против) выгоднее повернуть к центру экрана
-        const toCenterX = canvas.width / 2 - this.x;
-        const toCenterY = canvas.height / 2 - this.y;
-        const cross = vx * toCenterY - vy * toCenterX;
-        const bestDir = cross >= 0 ? 1 : -1;
-
-        // Ограничиваем радиус, чтобы муха успела развернуться до касания края экрана
-        const distToEdge = Math.min(
-          this.x,
-          canvas.width - this.x,
-          this.y,
-          canvas.height - this.y
-        );
-        const safeRadius = Math.max(25, Math.min(minRadius, distToEdge * 0.65));
-
-        this.switchCircle(safeRadius, bestDir);
-        this.maxArcAngle = Math.PI * 0.85; // Дуга разворота ~150 градусов
+      if (hittingWall && this.wallCooldown === 0) {
+        // Берем компактный радиус (40-70px), чтобы дуга разворота уместилась у края
+        const escapeRadius = Math.min(minRadius, randomRange(40, 70));
+        this.switchCircle(escapeRadius);
+        this.maxArcAngle = Math.PI * 0.9; // ~160 градусов на разворот
+        this.wallCooldown = 15; // Защита от дребезга у границы
       } else if (this.angleTraveled >= this.maxArcAngle) {
         this.switchCircle();
       }
